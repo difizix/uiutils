@@ -34,7 +34,7 @@ def _to_image(slice_2d, lo, hi):
     """Grayscale PIL image of *slice_2d* with [lo, hi] mapped to [0, 255]; NaNs are black."""
     scaled = (slice_2d - lo) / (hi - lo) if hi > lo else np.zeros(slice_2d.shape)
     gray = (np.nan_to_num(np.clip(scaled, 0, 1)) * 255).astype(np.uint8)
-    img = Image.fromarray(gray)
+    img = Image.fromarray(gray[::-1])
     f = max(1, VIEW_PX // max(gray.shape))
     return img.resize((img.width * f, img.height * f), Image.Resampling.NEAREST)
 
@@ -48,7 +48,7 @@ def _plot(slice_2d, lo, hi, cmap, axis_labels, value_label):
     h = min(8, max(2.5, 6 * nr / nc))  # inches; the width follows the slice's aspect, plus room for the colorbar
     fig = Figure(figsize=(min(6, max(3.5, h * nc / nr + 1.5)), h), layout="constrained")
     ax = fig.subplots()
-    im = ax.imshow(slice_2d, vmin=lo, vmax=hi, cmap=cmap, interpolation="nearest", aspect="equal")
+    im = ax.imshow(slice_2d, vmin=lo, vmax=hi, cmap=cmap, interpolation="nearest", aspect="equal", origin="lower")
     if axis_labels:
         ax.set_ylabel(axis_labels[0])
         ax.set_xlabel(axis_labels[1])

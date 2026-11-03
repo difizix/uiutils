@@ -36,7 +36,8 @@ def render_param(param: FormParam, key: str, bind: str | None = None):
         except (TypeError, ValueError):
             value = param.type_val(0)
         step = 1 if param.type_val is int else 0.1
-        return st.number_input(name, value=value, step=step, key=key, help=help_text, bind=bind)
+        fmt = None if param.type_val is int else "%.3f"
+        return st.number_input(name, value=value, step=step, format=fmt, key=key, help=help_text, bind=bind)
     return st.text_input(name, value=_default_str(param.default), key=key, help=help_text, bind=bind)
 
 
