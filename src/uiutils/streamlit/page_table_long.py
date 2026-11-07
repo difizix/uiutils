@@ -228,15 +228,18 @@ def _set_controls(values: dict):
 
 def _preset(selected: str, presets: dict[str, dict[str, str]]):
     """"Select preset" over the named presets of every file regex that *selected* matches; switching
-    file applies the first one, unless a pasted URL (first run) already sets the controls."""
-    named = {n: q for rx, group in presets.items() if re.search(rx, selected) for n, q in group.items()}
+    to a file matching a different set of regexes applies the first one, unless a pasted URL (first
+    run) already sets the controls; switching within the same set keeps the controls."""
+    matched = tuple(rx for rx in presets if re.search(rx, selected))
+    named = {n: q for rx in matched for n, q in presets[rx].items()}
     if not named:
+        st.session_state.long_preset_group = ()  # leaving a group: re-entering it applies its preset again
         return
     names = [None, *named]
     _drop_stale("long_preset", lambda v: v in names)
-    if st.session_state.get("long_preset_for") != selected:
-        first_run = "long_preset_for" not in st.session_state
-        st.session_state.long_preset_for = selected
+    if st.session_state.get("long_preset_group") != matched:  # same group: keep the controls
+        first_run = "long_preset_group" not in st.session_state
+        st.session_state.long_preset_group = matched
         url_set = any(k in CONTROLS or k.startswith("long_f_") for k in st.query_params)
         if not (first_run and url_set):
             if not (first_run and st.session_state.get("long_preset")):  # else: the URL's ?long_preset=
