@@ -7,6 +7,7 @@ An aggregate `centre-err` (`mean-std`, `median-range`) also draws error bars aro
 A ratio adds, per label combination, the value under one level of a column over another's
 (e.g. tag `LoadNN/NoNNet`), as a new level of that column. A split adds new label columns holding
 what a regex's groups capture in a column (e.g. `(\\d+)Infr` on a run name gives the seed).
+A sort orders the x axis by each x's mean value at one level of a column (e.g. geos by NoNNet rmse).
 Presets, named per file-name regex, set the controls from a URL query string when a file is picked.
 """
 
@@ -31,7 +32,7 @@ AGGS = ["mean", "median", "min", "max", "std", "count", "mean-std", "median-rang
 NO_MATCH = "not-matched"
 # the URL-bound controls a preset sets; the `long_f_<col>` filters are matched by prefix
 CONTROLS = ("long_value", "long_rcol", "long_rnum", "long_rden", "long_sp_col", "long_sp", "long_rx_col", "long_rx",
-            "long_x", "long_color", "long_agg", "long_chart", "long_norm")
+            "long_sort", "long_sort_lv", "long_x", "long_color", "long_agg", "long_chart", "long_norm")
 REGEX_SHOW = 8  # matched levels listed under the regex filter
 REGEX_HELP = """Python regex over the chosen column's levels, searched anywhere in the name, ignoring case.
 
@@ -108,6 +109,15 @@ def add_split(df: pd.DataFrame, col: str, pattern: str) -> pd.DataFrame:
                         for k, n in enumerate(names)})
 
 
+def x_order(df: pd.DataFrame, x: str, by: str, level, value: str = "value") -> list | None:
+    """*x*'s levels ordered by the mean *value* of their rows with `by == level`, ascending; x levels
+    without such rows go last. `None` if no row has that level."""
+    means = df[df[by] == level].groupby(x)[value].mean().sort_values(kind="stable")
+    if means.empty:
+        return None
+    return [*means.index, *[v for v in df[x].unique() if v not in means.index]]
+
+
 def normalize_by_colour(grouped: pd.DataFrame, colour_col: str, val_col: str, also: tuple[str, ...] = ()) -> pd.DataFrame:
     """Divide *val_col* (and the *also* columns, e.g. error bounds) by each *colour_col*'s maximum
     of *val_col* so each series peaks at 1.0."""
@@ -141,7 +151,7 @@ def _filters(df: pd.DataFrame, labels: list[str]) -> pd.DataFrame:
             picked = st.multiselect(c, levels, key=key, bind="query-params", placeholder=f"all {len(levels)}")
             if picked:
                 df = df[df[c].isin(picked)]
-        return _regex_filter(df, labels)
+        return df
 
 
 def _split(df: pd.DataFrame, labels: list[str]) -> tuple[pd.DataFrame, list[str]]:
@@ -280,19 +290,30 @@ def render_long_table(root: Path, get_files: Callable[[], list[str]], on_refresh
         labels = [c for c in df.columns if c != value]
         df = df[[*labels, value]]
 
-        r_col, r_num, r_den = st.columns(3)
-        with r_col:
-            ratio_col = _pick("Ratio in", [None, *labels], "long_rcol", format_func=lambda c: c or "none")
-        if ratio_col:
-            levels = _levels(df[ratio_col])
-            with r_num:
-                num = _pick("numerator", levels, "long_rnum")
-            with r_den:
-                den = _pick("denominator", levels, "long_rden", index=min(1, len(levels) - 1))
-            if num != den:
-                df = add_ratio(df, ratio_col, num, den, value)
+        with st.expander("Transforms", expanded=True):
+            r_col, r_num, r_den = st.columns(3)
+            with r_col:
+                ratio_col = _pick("Ratio in", [None, *labels], "long_rcol", format_func=lambda c: c or "none")
+            if ratio_col:
+                levels = _levels(df[ratio_col])
+                with r_num:
+                    num = _pick("numerator", levels, "long_rnum")
+                with r_den:
+                    den = _pick("denominator", levels, "long_rden", index=min(1, len(levels) - 1))
+                if num != den:
+                    df = add_ratio(df, ratio_col, num, den, value)
 
-        df, labels = _split(df, labels)
+            df = _regex_filter(df, labels)
+            df, labels = _split(df, labels)
+            s_col, s_lv = st.columns(2)
+            with s_col:
+                sort_by = _pick("Sort by", [None, *labels], "long_sort", format_func=lambda c: c or "none",
+                                help="Order the x axis by the mean value of each x's rows at one level of this column")
+            if sort_by:
+                levels = _levels(df[sort_by])
+                picked = [v for v in st.session_state.get(f"long_f_{sort_by}") or [] if v in levels]
+                with s_lv:
+                    sort_lv = _pick("at level", levels, "long_sort_lv", index=levels.index(picked[0]) if picked else 0)
         df = _filters(df, labels)
         x_c, c_c, a_c = st.columns(3)
         with x_c:
@@ -308,10 +329,16 @@ def render_long_table(root: Path, get_files: Callable[[], list[str]], on_refresh
         with n_c:
             norm = st.checkbox("Normalize y", key="long_norm", bind="query-params", disabled=not colour,
                                help="Scale each colour series by its maximum so peaks equal 1.0")
+        order = x_order(df, x, sort_by, sort_lv, value) if sort_by else None
+        if sort_by and order is None:
+            st.caption(f"⚠️ sort not applied: no rows with `{sort_by}` = `{sort_lv}` after the filters")
         st.caption(f"{len(df)} rows after filters")
 
     keys = [x, colour] if colour else [x]
     grouped = aggregate(df, keys, value, agg)
+    if order:
+        rank = {v: i for i, v in enumerate(order)}
+        grouped = grouped.sort_values(x, key=lambda s: s.map(rank), kind="stable").reset_index(drop=True)
     bars = [c for c in ("lo", "hi") if c in grouped]
     if norm and colour:
         grouped = normalize_by_colour(grouped, colour, value, tuple(bars))
@@ -328,11 +355,13 @@ def render_long_table(root: Path, get_files: Callable[[], list[str]], on_refresh
         single = [str(df[c].iloc[0]) for c in const]  # "mean gradp over geo metric"
         many = [c for c in averaged if c not in const]
         y_label = " ".join([*(["normalized"] if norm and colour else []), agg, *single, *(["over", *many] if many else [])])
-        if kind == "bar" or bars:
+        if kind == "bar" or bars or order:  # st.line_chart would re-sort x
             st.altair_chart(_chart(data, kind, x, y_label, bool(colour)), width="stretch")
         else:
             st.line_chart(data, x="x", y="v", color="c" if colour else None, x_label=x, y_label=y_label, height=600)
     pivoted = grouped.pivot_table(index=x, columns=colour, values=value) if colour else grouped.set_index(x)[[value]]
+    if order:
+        pivoted = pivoted.reindex([v for v in order if v in pivoted.index])
     st.dataframe(pivoted)
     if colour and pivoted.shape[1] >= 2 and len(pivoted) >= 3:
         with st.expander(f"Correlation matrix of {colour} (across {x})"):

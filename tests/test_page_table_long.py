@@ -1,6 +1,13 @@
 import pandas as pd
 from uiutils.json_table import json_long
-from uiutils.streamlit.page_table_long import add_ratio, add_split, aggregate, normalize_by_colour, parse_preset
+from uiutils.streamlit.page_table_long import (
+    add_ratio,
+    add_split,
+    aggregate,
+    normalize_by_colour,
+    parse_preset,
+    x_order,
+)
 
 
 def test_json_long_keeps_numeric_leaves_with_their_paths():
@@ -63,3 +70,10 @@ def test_add_split_names_groups_and_marks_non_matches():
 def test_parse_preset_from_a_pasted_url_query():
     q = "?long=a.parquet&longq=x&long_color=field&long_f_tag=LoadNN%2FNoNNet&long_f_tag=NoNNet&long_norm=true&junk=1"
     assert parse_preset(q) == {"long_color": "field", "long_f_tag": ["LoadNN/NoNNet", "NoNNet"], "long_norm": True}
+
+
+def test_x_order_by_the_mean_value_at_one_level():
+    df = pd.DataFrame({"geo": ["a", "a", "b", "b", "c"], "tag": ["No", "No", "No", "Load", "Load"],
+                       "value": [3.0, 5.0, 1.0, 9.0, 0.5]})
+    assert x_order(df, "geo", "tag", "No") == ["b", "a", "c"]  # a: mean 4; c has no "No" rows, so last
+    assert x_order(df, "geo", "tag", "missing") is None
